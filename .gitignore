@@ -56,3 +56,11 @@ wandb/
 .idea/
 .DS_Store
 Thumbs.db
+
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+checkpoints/
+repos/
+data/*.jsonl
