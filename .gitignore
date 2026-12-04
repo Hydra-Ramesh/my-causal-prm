@@ -1,0 +1,58 @@
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python Bytecode & Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Packaging & Distribution
+*.egg-info/
+.eggs/
+dist/
+build/
+wheels/
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.*.local
+
+# Data, Models & Checkpoints
+data/*.jsonl
+data/*.csv
+data/*.parquet
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.bin
+wandb/
+
+# LaTeX Build Artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.nav
+*.snm
+*.vrb
+
+# IDE & OS Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
