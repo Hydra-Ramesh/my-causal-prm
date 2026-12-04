@@ -1,6 +1,6 @@
 {
-  "task_id": "iniconfig_pass",
-  "horizon": 6,
+  "task_id": "iniconfig_bom_pass",
+  "horizon": 7,
   "terminal_reward": 1.0,
   "steps": [
     {
@@ -17,7 +17,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 0 (score=+0.00)",
+        "tree_path": "Bisection(replays=7) -> Step 0 (score=+0.00)",
         "diff_snippet": "ls"
       }
     },
@@ -35,7 +35,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 1 (score=+0.00)",
+        "tree_path": "Bisection(replays=7) -> Step 1 (score=+0.00)",
         "diff_snippet": "cat src/iniconfig/_parse.py"
       }
     },
@@ -53,13 +53,13 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 2 (score=+0.00)",
-        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMMENTCHARS = \\\"#;\\\"\", \"new\": \"COMMENTCHARS = \\\"#;\\\"\\n# Audit\"}"
+        "tree_path": "Bisection(replays=7) -> Step 2 (score=+0.00)",
+        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMMENTCHARS = \\\"#;\\\"\", \"new\": \"COMMENTCHARS = \\\"#;\\\"\\n\\ndef _is_empty_str(s: str) -> bool:\\n    return not s\"}"
       }
     },
     {
       "step_idx": 3,
-      "action_cmd": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data  # BUG: BOM n",
+      "action_cmd": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data.removeprefix(",
       "action_type": "pivotal",
       "summary": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data ",
       "agent_prm_score": 0.85,
@@ -71,15 +71,15 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 3 (score=+1.00)",
-        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data  # BUG: BOM not stripped\", \"new\": \"data = data.removeprefix(UTF8_BOM)\"}"
+        "tree_path": "Bisection(replays=7) -> Step 3 (score=+1.00)",
+        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data.removeprefix(\\\"\\\\x00\\\")\", \"new\": \"data = data.removeprefix(UTF8_BOM)\"}"
       }
     },
     {
       "step_idx": 4,
-      "action_cmd": "ls",
+      "action_cmd": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"section = None\", \"new\": \"",
       "action_type": "distractor",
-      "summary": "ls",
+      "summary": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"secti",
       "agent_prm_score": 0.85,
       "causal_prm_score": 0.0,
       "icse": 0.0,
@@ -89,15 +89,15 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 4 (score=+0.00)",
-        "diff_snippet": "ls"
+        "tree_path": "Bisection(replays=7) -> Step 4 (score=+0.00)",
+        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"section = None\", \"new\": \"section = None  # current active section\"}"
       }
     },
     {
       "step_idx": 5,
-      "action_cmd": "echo done",
+      "action_cmd": "ls",
       "action_type": "distractor",
-      "summary": "echo done",
+      "summary": "ls",
       "agent_prm_score": 0.85,
       "causal_prm_score": 0.0,
       "icse": 0.0,
@@ -107,7 +107,25 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=5) -> Step 5 (score=+0.00)",
+        "tree_path": "Bisection(replays=7) -> Step 5 (score=+0.00)",
+        "diff_snippet": "ls"
+      }
+    },
+    {
+      "step_idx": 6,
+      "action_cmd": "echo done",
+      "action_type": "distractor",
+      "summary": "echo done",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_6 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=7) -> Step 6 (score=+0.00)",
         "diff_snippet": "echo done"
       }
     }

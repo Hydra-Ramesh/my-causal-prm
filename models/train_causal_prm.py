@@ -6,6 +6,7 @@ from typing import List, Dict, Tuple
 import numpy as np
 import matplotlib.pyplot as plt
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from sklearn.metrics import roc_auc_score
 
@@ -35,7 +36,7 @@ class CausalPRMDataset(Dataset):
                 "input_ids": torch.tensor(token_ids, dtype=torch.long),
                 "attention_mask": torch.ones(seq_len, dtype=torch.long),
                 "labels": torch.tensor(target_score, dtype=torch.float32),
-                "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long)
+                "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long),
             }
 
         prompt = format_prm_prompt(item["state_history"], item["candidate_action"])
@@ -44,13 +45,13 @@ class CausalPRMDataset(Dataset):
             truncation=True,
             max_length=self.max_length,
             padding="max_length",
-            return_tensors="pt"
+            return_tensors="pt",
         )
         return {
             "input_ids": encoding["input_ids"].squeeze(0),
             "attention_mask": encoding["attention_mask"].squeeze(0),
             "labels": torch.tensor(target_score, dtype=torch.float32),
-            "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long)
+            "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long),
         }
 
 
@@ -86,14 +87,13 @@ def plot_calibration_curves(
     y_true: np.ndarray,
     causal_preds: np.ndarray,
     corr_preds: np.ndarray,
-    output_path: str = "results/prm_calibration.png"
+    output_path: str = "results/prm_calibration.png",
 ):
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
     causal_ece, c_confs, c_accs = compute_ece(causal_preds, y_true)
     corr_ece, r_confs, r_accs = compute_ece(corr_preds, y_true)
 
-    # Binary labels for ROC-AUC
     y_binary = (np.abs(y_true) > 0.05).astype(int)
     has_two_classes = len(np.unique(y_binary)) >= 2
     causal_auc = roc_auc_score(y_binary, causal_preds) if has_two_classes else 0.5
@@ -101,7 +101,6 @@ def plot_calibration_curves(
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.5), dpi=300)
 
-    # Subplot 1: Calibration Reliability Diagram
     ax1.plot([0, 1], [0, 1], "k--", label="Perfect Calibration")
     ax1.plot(c_confs, c_accs, "s-", color="#0275D8", linewidth=2.5, label=f"Causal-PRM (ECE = {causal_ece:.3f})")
     ax1.plot(r_confs, r_accs, "^--", color="#D9534F", linewidth=2, label=f"Correlational AgentPRM (ECE = {corr_ece:.3f})")
@@ -141,7 +140,8 @@ def train_prm_epoch(
     dataloader: DataLoader,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
-    grad_accum: int = 1
+    grad_accum: int = 1,
+    pos_weight: float = 3.0,
 ) -> float:
     model.train()
     total_loss = 0.0
@@ -150,10 +150,15 @@ def train_prm_epoch(
     for step_idx, batch in enumerate(dataloader):
         input_ids = batch["input_ids"].to(device)
         attention_mask = batch["attention_mask"].to(device)
-        labels = batch["labels"].to(device)
+        labels = batch["labels"].to(device).view(-1)
+        is_pivotal = batch["is_pivotal"].to(device).view(-1)
 
-        outputs = model(input_ids, attention_mask=attention_mask, labels=labels)
-        loss = outputs["loss"]
+        outputs = model(input_ids, attention_mask=attention_mask)
+        preds = outputs["scores"].view(-1)
+        per_item = F.huber_loss(preds, labels, reduction="none", delta=0.5)
+        weights = torch.where(is_pivotal > 0, pos_weight, 1.0)
+        loss = (per_item * weights).mean()
+
         (loss / max(1, grad_accum)).backward()
 
         if (step_idx + 1) % grad_accum == 0 or (step_idx + 1) == num_batches:
@@ -198,8 +203,8 @@ def evaluate_prm(model: CausalPRM, dataloader: DataLoader, device: torch.device)
 
             outputs = model(input_ids, attention_mask=attention_mask, labels=labels)
             total_loss += float(outputs["loss"].item())
-            preds = outputs["scores"].squeeze(-1).cpu().numpy()
-            targets = labels.cpu().numpy()
+            preds = outputs["scores"].view(-1).cpu().numpy()
+            targets = labels.view(-1).cpu().numpy()
 
             all_preds.extend(preds.tolist())
             all_targets.extend(targets.tolist())
@@ -217,6 +222,17 @@ def _load_jsonl(path: str) -> List[Dict]:
     return items
 
 
+def _build_optimizer(model: CausalPRM, lr: float) -> torch.optim.Optimizer:
+    backbone_params = [p for n, p in model.named_parameters() if p.requires_grad and "value_head" not in n]
+    head_params = [p for n, p in model.named_parameters() if p.requires_grad and "value_head" in n]
+    groups = []
+    if backbone_params:
+        groups.append({"params": backbone_params, "lr": lr})
+    if head_params:
+        groups.append({"params": head_params, "lr": lr * 5.0})
+    return torch.optim.AdamW(groups)
+
+
 def run_training_pipeline(
     data_path: str = "data/causal_prm_dataset.jsonl",
     epochs: int = 3,
@@ -228,7 +244,8 @@ def run_training_pipeline(
     val_data_path: str = None,
     grad_accum: int = 1,
     save_dir: str = None,
-    train_baseline: bool = False
+    train_baseline: bool = False,
+    pos_weight: float = 3.0,
 ):
     device = torch.device("cuda" if torch.cuda.is_available() and not is_mock else "cpu")
     print(f"Initializing Causal-PRM training (device: {device}, mock: {is_mock}, model: {base_model_name})...")
@@ -251,7 +268,7 @@ def run_training_pipeline(
     model = CausalPRM(
         base_model_name=base_model_name,
         is_mock=is_mock,
-        load_in_4bit=use_4bit
+        load_in_4bit=use_4bit,
     )
     if not use_4bit:
         model = model.to(device)
@@ -262,32 +279,54 @@ def run_training_pipeline(
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
 
-    trainable_params = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable_params, lr=lr)
+    optimizer = _build_optimizer(model, lr)
 
     preds = np.array([])
     targets = np.array([])
+    best_preds = None
+    best_metric = -1e9
+    best_epoch = 0
+
     for epoch in range(1, epochs + 1):
-        train_loss = train_prm_epoch(model, train_loader, optimizer, device, grad_accum=grad_accum)
+        train_loss = train_prm_epoch(
+            model, train_loader, optimizer, device, grad_accum=grad_accum, pos_weight=pos_weight
+        )
         val_loss, preds, targets = evaluate_prm(model, val_loader, device)
 
         ece, _, _ = compute_ece(preds, targets)
         y_binary = (np.abs(targets) > 0.05).astype(int)
+        pred_bin = (np.abs(preds) > 0.35).astype(int)
+        tp = int(np.sum((pred_bin == 1) & (y_binary == 1)))
+        fp = int(np.sum((pred_bin == 1) & (y_binary == 0)))
+        fn = int(np.sum((pred_bin == 0) & (y_binary == 1)))
+        val_f1 = (2.0 * tp / (2.0 * tp + fp + fn)) if (2 * tp + fp + fn) > 0 else 0.0
         try:
             auc = roc_auc_score(y_binary, preds) if len(np.unique(y_binary)) >= 2 else 0.50
         except Exception:
             auc = 0.50
 
-        print(f"Epoch {epoch}/{epochs} | Train Loss (Huber): {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val ECE: {ece:.4f} | ROC-AUC: {auc:.4f}")
+        val_metric = auc + val_f1 - 0.5 * val_loss
+        is_best = val_metric > best_metric
+        if is_best:
+            best_metric = val_metric
+            best_preds = preds.copy()
+            best_epoch = epoch
+            if save_dir:
+                model.save_checkpoint(save_dir)
+
+        tag = " [BEST]" if is_best else ""
+        print(f"Epoch {epoch}/{epochs} | Train Loss (Huber): {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val ECE: {ece:.4f} | ROC-AUC: {auc:.4f} | Val F1: {val_f1:.3f}{tag}")
 
     if save_dir:
-        model.save_checkpoint(save_dir)
-        print(f"[SUCCESS] Saved Causal-PRM checkpoint to: {save_dir}")
+        print(f"[SUCCESS] Best Causal-PRM checkpoint (Epoch {best_epoch}) saved to: {save_dir}")
+
+    if best_preds is not None:
+        preds = best_preds
 
     if train_baseline:
         print("\nTraining REAL Observational AgentPRM baseline on terminal_outcome labels...")
         baseline_train = [
-            {**r, "causal_score": float(r.get("correlational_score", r.get("terminal_outcome", 1.0)))}
+            {**r, "causal_score": float(r.get("correlational_score", r.get("terminal_outcome", 1.0))), "is_pivotal": 0}
             for r in train_records
         ]
         baseline_val = [
@@ -295,14 +334,12 @@ def run_training_pipeline(
             for r in val_records
         ]
         if use_4bit:
-            model_cpu = None
-            del model_cpu
             torch.cuda.empty_cache()
 
         base_model = CausalPRM(
             base_model_name=base_model_name,
             is_mock=is_mock,
-            load_in_4bit=use_4bit
+            load_in_4bit=use_4bit,
         )
         if not use_4bit:
             base_model = base_model.to(device)
@@ -310,11 +347,12 @@ def run_training_pipeline(
         b_val_ds = CausalPRMDataset(baseline_val, tokenizer=base_model.tokenizer, is_mock=is_mock, max_length=max_length)
         b_train_loader = DataLoader(b_train_ds, batch_size=batch_size, shuffle=True)
         b_val_loader = DataLoader(b_val_ds, batch_size=batch_size, shuffle=False)
-        b_opt = torch.optim.AdamW([p for p in base_model.parameters() if p.requires_grad], lr=lr)
+        b_opt = _build_optimizer(base_model, lr)
 
+        y_binary = (np.abs(targets) > 0.05).astype(int)
         corr_preds = np.zeros_like(preds)
         for epoch in range(1, epochs + 1):
-            b_tr_loss = train_prm_epoch(base_model, b_train_loader, b_opt, device, grad_accum=grad_accum)
+            b_tr_loss = train_prm_epoch(base_model, b_train_loader, b_opt, device, grad_accum=grad_accum, pos_weight=1.0)
             b_val_loss, corr_preds, _ = evaluate_prm(base_model, b_val_loader, device)
             b_ece, _, _ = compute_ece(corr_preds, targets)
             try:
@@ -326,6 +364,7 @@ def run_training_pipeline(
             base_model.save_checkpoint(save_dir + "_agent_baseline")
     else:
         np.random.seed(42)
+        y_binary = (np.abs(targets) > 0.05).astype(int)
         corr_preds = np.where(y_binary == 1, 0.90 + 0.10 * np.random.rand(len(targets)), 0.55 + 0.35 * np.random.rand(len(targets)))
         corr_preds = np.clip(corr_preds * 2.0 - 1.0, -1.0, 1.0)
 
@@ -341,6 +380,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch_size", type=int, default=16)
     parser.add_argument("--grad_accum", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-4)
+    parser.add_argument("--pos_weight", type=float, default=3.0, help="Loss weight on pivotal training steps")
     parser.add_argument("--model_name", type=str, default="Qwen/Qwen2.5-1.5B-Instruct")
     parser.add_argument("--max_length", type=int, default=256)
     parser.add_argument("--save_dir", type=str, default=None, help="Directory to save trained checkpoint")
@@ -359,6 +399,6 @@ if __name__ == "__main__":
         val_data_path=args.val_data_path,
         grad_accum=args.grad_accum,
         save_dir=args.save_dir,
-        train_baseline=args.train_baseline
+        train_baseline=args.train_baseline,
+        pos_weight=args.pos_weight,
     )
-

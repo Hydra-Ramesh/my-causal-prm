@@ -18,7 +18,7 @@ def format_prm_prompt(state_history: str, candidate_action: str) -> str:
         f"[CANDIDATE ACTION]\n{candidate_action}\n\n"
         f"Assign credit: +1.0 for pivotal standalone fix, +0.5 for coupled epistatic step, "
         f"0.0 for distractor/no-op, -1.0 for destructive bug.<|im_end|>\n"
-        f"<|im_start|>assistant\n{SPECIAL_CAUSAL_TOKEN}"
+        f"<|im_start|>assistant\nCausal score:"
     )
 
 
@@ -31,7 +31,7 @@ class MockTransformerBackbone(nn.Module):
             nhead=4,
             dim_feedforward=hidden_size * 2,
             batch_first=True,
-            dropout=0.0
+            dropout=0.0,
         )
         self.encoder = nn.TransformerEncoder(layer, num_layers=num_layers)
         self.hidden_size = hidden_size
@@ -54,7 +54,7 @@ class CausalPRM(nn.Module):
         is_mock: bool = False,
         mock_hidden_size: int = 64,
         vocab_size: int = 1000,
-        init_lora: bool = True
+        init_lora: bool = True,
     ):
         super().__init__()
         self.is_mock = is_mock
@@ -66,7 +66,7 @@ class CausalPRM(nn.Module):
             self.backbone = MockTransformerBackbone(
                 vocab_size=vocab_size,
                 hidden_size=mock_hidden_size,
-                num_layers=2
+                num_layers=2,
             )
             hidden_size = mock_hidden_size
             self.tokenizer = None
@@ -83,33 +83,29 @@ class CausalPRM(nn.Module):
             if self.tokenizer.pad_token is None:
                 self.tokenizer.pad_token = self.tokenizer.eos_token
 
-            if SPECIAL_CAUSAL_TOKEN not in self.tokenizer.get_vocab():
-                self.tokenizer.add_special_tokens({"additional_special_tokens": [SPECIAL_CAUSAL_TOKEN]})
-
             if load_in_4bit:
                 from transformers import BitsAndBytesConfig
                 bnb_config = BitsAndBytesConfig(
                     load_in_4bit=True,
                     bnb_4bit_quant_type="nf4",
                     bnb_4bit_compute_dtype=torch.float16,
-                    bnb_4bit_use_double_quant=True
+                    bnb_4bit_use_double_quant=True,
                 )
                 base_lm = AutoModelForCausalLM.from_pretrained(
                     base_model_name,
                     quantization_config=bnb_config,
                     device_map="auto",
                     trust_remote_code=True,
-                    use_kernels=False
+                    use_kernels=False,
                 )
             else:
                 base_lm = AutoModelForCausalLM.from_pretrained(
                     base_model_name,
                     dtype=torch.float32,
                     trust_remote_code=True,
-                    use_kernels=False
+                    use_kernels=False,
                 )
 
-            base_lm.resize_token_embeddings(len(self.tokenizer))
             hidden_size = base_lm.config.hidden_size
 
             if init_lora and LoraConfig is not None:
@@ -124,7 +120,7 @@ class CausalPRM(nn.Module):
                     r=lora_r,
                     lora_alpha=lora_alpha,
                     lora_dropout=lora_dropout,
-                    target_modules=target_modules
+                    target_modules=target_modules,
                 )
                 self.backbone = get_peft_model(base_lm, peft_config)
             else:
@@ -134,7 +130,7 @@ class CausalPRM(nn.Module):
             nn.Linear(hidden_size, hidden_size // 2),
             nn.GELU(),
             nn.Linear(hidden_size // 2, 1),
-            nn.Tanh()
+            nn.Tanh(),
         )
         if not is_mock:
             backbone_device = next(self.backbone.parameters()).device
@@ -145,7 +141,7 @@ class CausalPRM(nn.Module):
         self,
         input_ids: torch.Tensor,
         attention_mask: Optional[torch.Tensor] = None,
-        labels: Optional[torch.Tensor] = None
+        labels: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         batch_size = input_ids.shape[0]
 
@@ -155,7 +151,7 @@ class CausalPRM(nn.Module):
             outputs = self.backbone(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
-                output_hidden_states=True
+                output_hidden_states=True,
             )
             hidden_states = outputs.hidden_states[-1]
 
@@ -227,7 +223,6 @@ class CausalPRM(nn.Module):
             from transformers import AutoTokenizer
             adapter_dir = os.path.join(save_dir, "adapter")
             model.tokenizer = AutoTokenizer.from_pretrained(adapter_dir, trust_remote_code=True)
-            model.backbone.resize_token_embeddings(len(model.tokenizer))
             model.backbone = PeftModel.from_pretrained(model.backbone, adapter_dir)
 
         vh_state = torch.load(
