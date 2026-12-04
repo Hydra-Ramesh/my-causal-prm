@@ -1,0 +1,115 @@
+{
+  "task_id": "iniconfig_pass",
+  "horizon": 6,
+  "terminal_reward": 1.0,
+  "steps": [
+    {
+      "step_idx": 0,
+      "action_cmd": "ls",
+      "action_type": "distractor",
+      "summary": "ls",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_0 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 0 (score=+0.00)",
+        "diff_snippet": "ls"
+      }
+    },
+    {
+      "step_idx": 1,
+      "action_cmd": "cat src/iniconfig/_parse.py",
+      "action_type": "distractor",
+      "summary": "cat src/iniconfig/_parse.py",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_1 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 1 (score=+0.00)",
+        "diff_snippet": "cat src/iniconfig/_parse.py"
+      }
+    },
+    {
+      "step_idx": 2,
+      "action_cmd": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMMENTCHARS = \\\"#;\\\"\", \"",
+      "action_type": "distractor",
+      "summary": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMME",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_2 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 2 (score=+0.00)",
+        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMMENTCHARS = \\\"#;\\\"\", \"new\": \"COMMENTCHARS = \\\"#;\\\"\\n# Audit\"}"
+      }
+    },
+    {
+      "step_idx": 3,
+      "action_cmd": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data  # BUG: BOM n",
+      "action_type": "pivotal",
+      "summary": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data ",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 1.0,
+      "icse": 1.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_3 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 3 (score=+1.00)",
+        "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data  # BUG: BOM not stripped\", \"new\": \"data = data.removeprefix(UTF8_BOM)\"}"
+      }
+    },
+    {
+      "step_idx": 4,
+      "action_cmd": "ls",
+      "action_type": "distractor",
+      "summary": "ls",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_4 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 4 (score=+0.00)",
+        "diff_snippet": "ls"
+      }
+    },
+    {
+      "step_idx": 5,
+      "action_cmd": "echo done",
+      "action_type": "distractor",
+      "summary": "echo done",
+      "agent_prm_score": 0.85,
+      "causal_prm_score": 0.0,
+      "icse": 0.0,
+      "cii": 0.0,
+      "counterfactual": {
+        "intervention": "do(A_5 = no-op)",
+        "rebase_status": "CLEAN_REBASE",
+        "dependency_break": false,
+        "break_reason": "Real pytest-dev/iniconfig pytest verification",
+        "tree_path": "Bisection(replays=5) -> Step 5 (score=+0.00)",
+        "diff_snippet": "echo done"
+      }
+    }
+  ]
+}
