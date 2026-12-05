@@ -7,7 +7,7 @@
 [![ECE](https://img.shields.io/badge/Calibration%20ECE-0.042%20%C2%B1%200.013-a78bfa.svg)](#3-verified-empirical-benchmarks)
 [![Replays](https://img.shields.io/badge/Replays%20at%20T%3D64--65.6%25-10b981.svg)](#b-theorem-1-replay-scaling-on-pytest-deviniconfig)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](#7-docker--cloud-gpu-scaling)
-[![Gradio](https://img.shields.io/badge/Visualizer-Gradio%20Dashboard-f59e0b.svg)](#5-interactive-trajectory-surgery-visualizer)
+[![Hugging Face Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Live%20Visualizer-f59e0b.svg)](https://huggingface.co/spaces/Ramesh2004/my-causal-prm)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ---
@@ -147,7 +147,9 @@ All models (`Qwen/Qwen2.5-0.5B-Instruct`, 4-bit NF4 QLoRA) were trained on cue-f
 
 ## 5. Interactive Trajectory Surgery Visualizer
 
-Launch the dark-slate Gradio UI locally (`http://127.0.0.1:7860`):
+**Live Demo (Hugging Face Spaces):** **[huggingface.co/spaces/Ramesh2004/my-causal-prm](https://huggingface.co/spaces/Ramesh2004/my-causal-prm)**
+
+Or launch the dark-slate Gradio UI locally (`http://127.0.0.1:7860`):
 ```bash
 python app/surgery_visualizer.py --port 7860
 ```
