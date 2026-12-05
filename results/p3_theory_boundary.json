@@ -1,0 +1,40 @@
+{
+  "regime_1_monotonic_separable": {
+    "T": 16,
+    "k": 2,
+    "replays": 14,
+    "theorem1_bound": 16,
+    "within_bound": true,
+    "credit_sum": 1.0,
+    "pivotal_steps": [
+      3,
+      11
+    ]
+  },
+  "regime_2_epistatic_shapley_k3": {
+    "node_credits": [
+      0.3333,
+      0.3333,
+      0.3333
+    ],
+    "shapley_sum": 0.9999,
+    "shapley_efficiency_error": 0.0001,
+    "replays": 16
+  },
+  "regime_3_non_monotonic_boundary": {
+    "regression_0_to_1_to_0": {
+      "masked_fix_step1_score": 0.0,
+      "regression_break_step5_score": -1.0,
+      "break_detected": true
+    },
+    "within_block_cancellation_A1_violation": {
+      "block_0_to_4_scores": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pruned_due_to_zero_net_delta": true
+    }
+  }
+}
