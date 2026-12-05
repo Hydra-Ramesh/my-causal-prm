@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import random
 import argparse
 from typing import List, Dict, Tuple
 import numpy as np
@@ -28,6 +29,9 @@ class CausalPRMDataset(Dataset):
     def __getitem__(self, idx):
         item = self.records[idx]
         target_score = float(item["causal_score"])
+        is_piv = int(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0))
+        is_red = float(item.get("is_redundant_edit", 1.0 if is_piv == 0 else 0.0))
+        will_brk = float(item.get("will_break_downstream", 1.0 if (target_score < -0.05 or abs(target_score - 0.5) < 0.1) else 0.0))
 
         if self.is_mock or self.tokenizer is None:
             seq_len = 16
@@ -36,7 +40,9 @@ class CausalPRMDataset(Dataset):
                 "input_ids": torch.tensor(token_ids, dtype=torch.long),
                 "attention_mask": torch.ones(seq_len, dtype=torch.long),
                 "labels": torch.tensor(target_score, dtype=torch.float32),
-                "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long),
+                "is_pivotal": torch.tensor(is_piv, dtype=torch.long),
+                "redundancy_labels": torch.tensor(is_red, dtype=torch.float32),
+                "break_labels": torch.tensor(will_brk, dtype=torch.float32),
             }
 
         prompt = format_prm_prompt(item["state_history"], item["candidate_action"])
@@ -51,7 +57,9 @@ class CausalPRMDataset(Dataset):
             "input_ids": encoding["input_ids"].squeeze(0),
             "attention_mask": encoding["attention_mask"].squeeze(0),
             "labels": torch.tensor(target_score, dtype=torch.float32),
-            "is_pivotal": torch.tensor(item.get("is_pivotal", 1 if abs(target_score) > 0.05 else 0), dtype=torch.long),
+            "is_pivotal": torch.tensor(is_piv, dtype=torch.long),
+            "redundancy_labels": torch.tensor(is_red, dtype=torch.float32),
+            "break_labels": torch.tensor(will_brk, dtype=torch.float32),
         }
 
 
@@ -81,6 +89,21 @@ def compute_ece(preds: np.ndarray, targets: np.ndarray, n_bins: int = 10) -> Tup
             bin_accs.append((lower + upper) / 2.0)
 
     return float(ece), np.array(bin_confs), np.array(bin_accs)
+
+
+def find_best_threshold(preds: np.ndarray, targets: np.ndarray) -> Tuple[float, float]:
+    y_binary = (np.abs(targets) > 0.05).astype(int)
+    best_tau, best_f1 = 0.35, -1.0
+    for tau in np.linspace(0.10, 0.60, 51):
+        pred_bin = (np.abs(preds) > float(tau)).astype(int)
+        tp = int(np.sum((pred_bin == 1) & (y_binary == 1)))
+        fp = int(np.sum((pred_bin == 1) & (y_binary == 0)))
+        fn = int(np.sum((pred_bin == 0) & (y_binary == 1)))
+        f1 = (2.0 * tp / (2.0 * tp + fp + fn)) if (2 * tp + fp + fn) > 0 else 0.0
+        if f1 > best_f1 or (abs(f1 - best_f1) < 1e-9 and abs(tau - 0.35) < abs(best_tau - 0.35)):
+            best_f1 = f1
+            best_tau = float(round(tau, 3))
+    return best_tau, float(best_f1)
 
 
 def plot_calibration_curves(
@@ -142,6 +165,7 @@ def train_prm_epoch(
     device: torch.device,
     grad_accum: int = 1,
     pos_weight: float = 3.0,
+    use_aux_heads: bool = True,
 ) -> float:
     model.train()
     total_loss = 0.0
@@ -158,6 +182,17 @@ def train_prm_epoch(
         per_item = F.huber_loss(preds, labels, reduction="none", delta=0.5)
         weights = torch.where(is_pivotal > 0, pos_weight, 1.0)
         loss = (per_item * weights).mean()
+
+        if use_aux_heads and "redundancy_logits" in outputs:
+            red_targets = batch["redundancy_labels"].to(device=preds.device, dtype=preds.dtype).view(-1)
+            brk_targets = batch["break_labels"].to(device=preds.device, dtype=preds.dtype).view(-1)
+            red_bce = F.binary_cross_entropy_with_logits(
+                outputs["redundancy_logits"].view(-1), red_targets, reduction="none"
+            )
+            brk_bce = F.binary_cross_entropy_with_logits(
+                outputs["break_logits"].view(-1), brk_targets, reduction="none"
+            )
+            loss = loss + 0.10 * (red_bce * weights).mean() + 0.05 * (brk_bce * weights).mean()
 
         (loss / max(1, grad_accum)).backward()
 
@@ -189,11 +224,13 @@ def group_split_records(records: List[Dict], val_ratio: float = 0.2, seed: int =
     return train_records, val_records
 
 
-def evaluate_prm(model: CausalPRM, dataloader: DataLoader, device: torch.device) -> Tuple[float, np.ndarray, np.ndarray]:
+def evaluate_prm(model: CausalPRM, dataloader: DataLoader, device: torch.device) -> Tuple[float, np.ndarray, np.ndarray, float]:
     model.eval()
     total_loss = 0.0
     all_preds = []
     all_targets = []
+    all_red_probs = []
+    all_red_targets = []
 
     with torch.no_grad():
         for batch in dataloader:
@@ -209,8 +246,19 @@ def evaluate_prm(model: CausalPRM, dataloader: DataLoader, device: torch.device)
             all_preds.extend(preds.tolist())
             all_targets.extend(targets.tolist())
 
+            if "redundancy_logits" in outputs:
+                r_probs = torch.sigmoid(outputs["redundancy_logits"].view(-1)).cpu().numpy()
+                all_red_probs.extend(r_probs.tolist())
+                all_red_targets.extend(batch["redundancy_labels"].view(-1).cpu().numpy().tolist())
+
     avg_loss = total_loss / max(1, len(dataloader))
-    return avg_loss, np.array(all_preds), np.array(all_targets)
+    red_acc = 0.0
+    if all_red_probs:
+        red_pred = (np.array(all_red_probs) >= 0.5).astype(int)
+        red_true = np.array(all_red_targets).astype(int)
+        red_acc = float(np.mean(red_pred == red_true))
+
+    return avg_loss, np.array(all_preds), np.array(all_targets), red_acc
 
 
 def _load_jsonl(path: str) -> List[Dict]:
@@ -223,8 +271,9 @@ def _load_jsonl(path: str) -> List[Dict]:
 
 
 def _build_optimizer(model: CausalPRM, lr: float) -> torch.optim.Optimizer:
-    backbone_params = [p for n, p in model.named_parameters() if p.requires_grad and "value_head" not in n]
-    head_params = [p for n, p in model.named_parameters() if p.requires_grad and "value_head" in n]
+    head_tags = ("value_head", "redundancy_head", "break_head")
+    backbone_params = [p for n, p in model.named_parameters() if p.requires_grad and not any(t in n for t in head_tags)]
+    head_params = [p for n, p in model.named_parameters() if p.requires_grad and any(t in n for t in head_tags)]
     groups = []
     if backbone_params:
         groups.append({"params": backbone_params, "lr": lr})
@@ -247,6 +296,12 @@ def run_training_pipeline(
     train_baseline: bool = False,
     pos_weight: float = 3.0,
 ):
+    random.seed(42)
+    np.random.seed(42)
+    torch.manual_seed(42)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(42)
+
     device = torch.device("cuda" if torch.cuda.is_available() and not is_mock else "cpu")
     print(f"Initializing Causal-PRM training (device: {device}, mock: {is_mock}, model: {base_model_name})...")
 
@@ -289,33 +344,33 @@ def run_training_pipeline(
 
     for epoch in range(1, epochs + 1):
         train_loss = train_prm_epoch(
-            model, train_loader, optimizer, device, grad_accum=grad_accum, pos_weight=pos_weight
+            model, train_loader, optimizer, device, grad_accum=grad_accum, pos_weight=pos_weight, use_aux_heads=True
         )
-        val_loss, preds, targets = evaluate_prm(model, val_loader, device)
+        val_loss, preds, targets, red_acc = evaluate_prm(model, val_loader, device)
 
         ece, _, _ = compute_ece(preds, targets)
         y_binary = (np.abs(targets) > 0.05).astype(int)
-        pred_bin = (np.abs(preds) > 0.35).astype(int)
-        tp = int(np.sum((pred_bin == 1) & (y_binary == 1)))
-        fp = int(np.sum((pred_bin == 1) & (y_binary == 0)))
-        fn = int(np.sum((pred_bin == 0) & (y_binary == 1)))
-        val_f1 = (2.0 * tp / (2.0 * tp + fp + fn)) if (2 * tp + fp + fn) > 0 else 0.0
+        best_tau, val_f1 = find_best_threshold(preds, targets)
         try:
             auc = roc_auc_score(y_binary, preds) if len(np.unique(y_binary)) >= 2 else 0.50
         except Exception:
             auc = 0.50
 
-        val_metric = auc + val_f1 - 0.5 * val_loss
+        val_metric = auc + 0.5 * val_f1 - 2.0 * val_loss - ece
         is_best = val_metric > best_metric
         if is_best:
             best_metric = val_metric
             best_preds = preds.copy()
             best_epoch = epoch
+            model.decision_threshold = best_tau
             if save_dir:
                 model.save_checkpoint(save_dir)
 
         tag = " [BEST]" if is_best else ""
-        print(f"Epoch {epoch}/{epochs} | Train Loss (Huber): {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val ECE: {ece:.4f} | ROC-AUC: {auc:.4f} | Val F1: {val_f1:.3f}{tag}")
+        print(
+            f"Epoch {epoch}/{epochs} | Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | "
+            f"Val ECE: {ece:.4f} | ROC-AUC: {auc:.4f} | Val F1: {val_f1:.3f} (tau={best_tau:.2f}) | RedAcc: {red_acc:.3f}{tag}"
+        )
 
     if save_dir:
         print(f"[SUCCESS] Best Causal-PRM checkpoint (Epoch {best_epoch}) saved to: {save_dir}")
@@ -352,14 +407,16 @@ def run_training_pipeline(
         y_binary = (np.abs(targets) > 0.05).astype(int)
         corr_preds = np.zeros_like(preds)
         for epoch in range(1, epochs + 1):
-            b_tr_loss = train_prm_epoch(base_model, b_train_loader, b_opt, device, grad_accum=grad_accum, pos_weight=1.0)
-            b_val_loss, corr_preds, _ = evaluate_prm(base_model, b_val_loader, device)
+            b_tr_loss = train_prm_epoch(base_model, b_train_loader, b_opt, device, grad_accum=grad_accum, pos_weight=1.0, use_aux_heads=False)
+            b_val_loss, corr_preds, _, _ = evaluate_prm(base_model, b_val_loader, device)
             b_ece, _, _ = compute_ece(corr_preds, targets)
             try:
                 b_auc = roc_auc_score(y_binary, corr_preds) if len(np.unique(y_binary)) >= 2 else 0.50
             except Exception:
                 b_auc = 0.50
             print(f"[AgentPRM Baseline] Epoch {epoch}/{epochs} | Train Loss: {b_tr_loss:.4f} | Val ECE: {b_ece:.4f} | ROC-AUC: {b_auc:.4f}")
+        b_tau, _ = find_best_threshold(corr_preds, targets)
+        base_model.decision_threshold = b_tau
         if save_dir:
             base_model.save_checkpoint(save_dir + "_agent_baseline")
     else:

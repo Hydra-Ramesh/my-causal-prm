@@ -3,7 +3,7 @@ import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Optional, Dict, Any, Union, List
+from typing import Optional, Dict, List
 
 SPECIAL_CAUSAL_TOKEN = "<|causal_score|>"
 
@@ -60,6 +60,9 @@ class CausalPRM(nn.Module):
         self.is_mock = is_mock
         self.base_model_name = base_model_name
         self.load_in_4bit = load_in_4bit
+        self.mock_hidden_size = mock_hidden_size
+        self.vocab_size = vocab_size
+        self.decision_threshold = 0.35
         self.score_token = SPECIAL_CAUSAL_TOKEN
 
         if is_mock:
@@ -132,9 +135,15 @@ class CausalPRM(nn.Module):
             nn.Linear(hidden_size // 2, 1),
             nn.Tanh(),
         )
+        # Auxiliary causal heads: redundancy (distractor vs pivotal) & downstream dependency break
+        self.redundancy_head = nn.Linear(hidden_size, 1)
+        self.break_head = nn.Linear(hidden_size, 1)
+
         if not is_mock:
             backbone_device = next(self.backbone.parameters()).device
             self.value_head = self.value_head.to(device=backbone_device, dtype=torch.float32)
+            self.redundancy_head = self.redundancy_head.to(device=backbone_device, dtype=torch.float32)
+            self.break_head = self.break_head.to(device=backbone_device, dtype=torch.float32)
         self.loss_fn = nn.SmoothL1Loss(beta=0.25)
 
     def forward(
@@ -142,6 +151,8 @@ class CausalPRM(nn.Module):
         input_ids: torch.Tensor,
         attention_mask: Optional[torch.Tensor] = None,
         labels: Optional[torch.Tensor] = None,
+        redundancy_labels: Optional[torch.Tensor] = None,
+        break_labels: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         batch_size = input_ids.shape[0]
 
@@ -164,31 +175,55 @@ class CausalPRM(nn.Module):
         head_param = next(self.value_head.parameters())
         pooled_repr = pooled_repr.to(device=head_param.device, dtype=head_param.dtype)
         pooled_repr = F.layer_norm(pooled_repr, (pooled_repr.shape[-1],))
-        scores = self.value_head(pooled_repr)
 
-        result = {"scores": scores}
+        scores = self.value_head(pooled_repr)
+        aux_repr = pooled_repr.detach()
+        redundancy_logits = self.redundancy_head(aux_repr)
+        break_logits = self.break_head(aux_repr)
+
+        result = {
+            "scores": scores,
+            "redundancy_logits": redundancy_logits,
+            "break_logits": break_logits,
+        }
+
         if labels is not None:
-            loss = self.loss_fn(scores.squeeze(-1), labels.to(device=scores.device, dtype=scores.dtype))
+            loss = self.loss_fn(scores.view(-1), labels.to(device=scores.device, dtype=scores.dtype).view(-1))
+            if redundancy_labels is not None:
+                loss = loss + 0.25 * F.binary_cross_entropy_with_logits(
+                    redundancy_logits.view(-1),
+                    redundancy_labels.to(device=scores.device, dtype=scores.dtype).view(-1),
+                )
+            if break_labels is not None:
+                loss = loss + 0.15 * F.binary_cross_entropy_with_logits(
+                    break_logits.view(-1),
+                    break_labels.to(device=scores.device, dtype=scores.dtype).view(-1),
+                )
             result["loss"] = loss
 
         return result
 
-    def predict_score(self, state_history: str, candidate_action: str) -> float:
+    def predict_details(self, state_history: str, candidate_action: str) -> Dict[str, float]:
         if self.is_mock or self.tokenizer is None:
             dummy_input = torch.tensor([[1, 2, 3]], dtype=torch.long)
             with torch.no_grad():
                 out = self.forward(dummy_input)
-                return float(out["scores"].item())
+        else:
+            prompt = format_prm_prompt(state_history, candidate_action)
+            inputs = self.tokenizer(prompt, return_tensors="pt")
+            device = next(self.parameters()).device
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            with torch.no_grad():
+                out = self.forward(**inputs)
 
-        prompt = format_prm_prompt(state_history, candidate_action)
-        inputs = self.tokenizer(prompt, return_tensors="pt")
-        device = next(self.parameters()).device
-        inputs = {k: v.to(device) for k, v in inputs.items()}
+        return {
+            "causal_score": float(out["scores"].item()),
+            "is_redundant_prob": float(torch.sigmoid(out["redundancy_logits"]).item()),
+            "will_break_prob": float(torch.sigmoid(out["break_logits"]).item()),
+        }
 
-        with torch.no_grad():
-            outputs = self.forward(**inputs)
-            score = float(outputs["scores"].item())
-        return score
+    def predict_score(self, state_history: str, candidate_action: str) -> float:
+        return self.predict_details(state_history, candidate_action)["causal_score"]
 
     def save_checkpoint(self, save_dir: str):
         os.makedirs(save_dir, exist_ok=True)
@@ -196,11 +231,23 @@ class CausalPRM(nn.Module):
             "base_model_name": self.base_model_name,
             "is_mock": self.is_mock,
             "load_in_4bit": self.load_in_4bit,
+            "mock_hidden_size": self.mock_hidden_size,
+            "vocab_size": self.vocab_size,
+            "decision_threshold": float(self.decision_threshold),
         }
         with open(os.path.join(save_dir, "prm_meta.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
         torch.save(self.value_head.state_dict(), os.path.join(save_dir, "value_head.pt"))
-        if not self.is_mock:
+        torch.save(
+            {
+                "redundancy_head": self.redundancy_head.state_dict(),
+                "break_head": self.break_head.state_dict(),
+            },
+            os.path.join(save_dir, "aux_heads.pt"),
+        )
+        if self.is_mock:
+            torch.save(self.backbone.state_dict(), os.path.join(save_dir, "mock_backbone.pt"))
+        else:
             adapter_dir = os.path.join(save_dir, "adapter")
             self.backbone.save_pretrained(adapter_dir)
             if self.tokenizer is not None:
@@ -216,19 +263,31 @@ class CausalPRM(nn.Module):
             base_model_name=meta["base_model_name"],
             is_mock=meta.get("is_mock", False),
             load_in_4bit=use_4bit,
+            mock_hidden_size=meta.get("mock_hidden_size", 64),
+            vocab_size=meta.get("vocab_size", 1000),
             init_lora=False,
         )
-        if not model.is_mock:
+        model.decision_threshold = float(meta.get("decision_threshold", 0.35))
+        if model.is_mock:
+            bb_path = os.path.join(save_dir, "mock_backbone.pt")
+            if os.path.exists(bb_path):
+                model.backbone.load_state_dict(torch.load(bb_path, map_location="cpu"))
+        else:
             from peft import PeftModel
             from transformers import AutoTokenizer
             adapter_dir = os.path.join(save_dir, "adapter")
             model.tokenizer = AutoTokenizer.from_pretrained(adapter_dir, trust_remote_code=True)
             model.backbone = PeftModel.from_pretrained(model.backbone, adapter_dir)
 
-        vh_state = torch.load(
-            os.path.join(save_dir, "value_head.pt"),
-            map_location=next(model.value_head.parameters()).device,
-        )
+        head_dev = next(model.value_head.parameters()).device
+        vh_state = torch.load(os.path.join(save_dir, "value_head.pt"), map_location=head_dev)
         model.value_head.load_state_dict(vh_state)
+
+        aux_path = os.path.join(save_dir, "aux_heads.pt")
+        if os.path.exists(aux_path):
+            aux_state = torch.load(aux_path, map_location=head_dev)
+            model.redundancy_head.load_state_dict(aux_state["redundancy_head"])
+            model.break_head.load_state_dict(aux_state["break_head"])
+
         model.eval()
         return model

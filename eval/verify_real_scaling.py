@@ -82,9 +82,10 @@ def compute_f1(scores: List[float], ground_truth: Set[int], threshold: float = 0
     return precision, recall, f1
 
 
-def score_with_checkpoint(ckpt_dir: str, trajectories_by_T: Dict[int, List[Dict]]) -> Dict[int, List[float]]:
+def score_with_checkpoint(ckpt_dir: str, trajectories_by_T: Dict[int, List[Dict]]) -> Tuple[Dict[int, List[float]], float]:
     """Loads a saved 4-bit QLoRA checkpoint once and scores every step across horizons."""
     model = CausalPRM.from_checkpoint(ckpt_dir, load_in_4bit=torch.cuda.is_available())
+    tau = getattr(model, "decision_threshold", 0.35)
     all_scores: Dict[int, List[float]] = {}
     for T, traj in trajectories_by_T.items():
         scores = []
@@ -95,7 +96,7 @@ def score_with_checkpoint(ckpt_dir: str, trajectories_by_T: Dict[int, List[Dict]
     del model
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return all_scores
+    return all_scores, float(tau)
 
 
 def plot_scaling(horizons, naive_replays, gt_replays, bounds, gt_f1s, causal_prm_f1s, agent_prm_f1s, out_path):
@@ -178,20 +179,20 @@ def run_real_scaling_benchmark():
             )
 
     print("\nScoring trajectories with saved 4-bit QLoRA checkpoints...")
-    causal_scores_by_T = score_with_checkpoint("checkpoints/causal_prm", trajectories_by_T)
-    agent_scores_by_T = score_with_checkpoint("checkpoints/causal_prm_agent_baseline", trajectories_by_T)
+    causal_scores_by_T, causal_tau = score_with_checkpoint("checkpoints/causal_prm", trajectories_by_T)
+    agent_scores_by_T, agent_tau = score_with_checkpoint("checkpoints/causal_prm_agent_baseline", trajectories_by_T)
 
     causal_prm_f1s, agent_prm_f1s = [], []
     for T in horizons:
-        _, _, c_f1 = compute_f1(causal_scores_by_T[T], gts_by_T[T], threshold=0.35)
-        _, _, a_f1 = compute_f1(agent_scores_by_T[T], gts_by_T[T], threshold=0.35)
+        _, _, c_f1 = compute_f1(causal_scores_by_T[T], gts_by_T[T], threshold=causal_tau)
+        _, _, a_f1 = compute_f1(agent_scores_by_T[T], gts_by_T[T], threshold=agent_tau)
         causal_prm_f1s.append(c_f1)
         agent_prm_f1s.append(a_f1)
         piv_s = [round(causal_scores_by_T[T][i], 3) for i in sorted(gts_by_T[T])]
         dist_max = max(abs(causal_scores_by_T[T][i]) for i in range(T) if i not in gts_by_T[T])
         print(
-            f"T={T:2d} | Trained Causal-PRM F1={c_f1:.3f} (piv={piv_s}, max_dist={dist_max:.3f}) "
-            f"| Trained AgentPRM F1={a_f1:.3f}"
+            f"T={T:2d} | Trained Causal-PRM F1={c_f1:.3f} (tau={causal_tau:.2f}, piv={piv_s}, max_dist={dist_max:.3f}) "
+            f"| Trained AgentPRM F1={a_f1:.3f} (tau={agent_tau:.2f})"
         )
 
     summary = {
@@ -202,6 +203,8 @@ def run_real_scaling_benchmark():
         "surgeon_f1": gt_f1s,
         "causal_prm_f1": causal_prm_f1s,
         "agent_prm_f1": agent_prm_f1s,
+        "causal_threshold": causal_tau,
+        "agent_threshold": agent_tau,
     }
     with open(os.path.join("results", "real_scaling_summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)

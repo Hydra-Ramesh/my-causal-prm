@@ -17,7 +17,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 0 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 0 (score=+0.00)",
         "diff_snippet": "ls"
       }
     },
@@ -35,7 +35,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 1 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 1 (score=+0.00)",
         "diff_snippet": "cat src/iniconfig/_parse.py"
       }
     },
@@ -53,7 +53,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 2 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 2 (score=+0.00)",
         "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"COMMENTCHARS = \\\"#;\\\"\", \"new\": \"COMMENTCHARS = \\\"#;\\\"\\n\\ndef _is_empty_str(s: str) -> bool:\\n    return not s\"}"
       }
     },
@@ -71,7 +71,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 3 (score=+1.00)",
+        "tree_path": "Bisection(replays=6) -> Step 3 (score=+1.00)",
         "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"data = data.removeprefix(\\\"\\\\x00\\\")\", \"new\": \"data = data.removeprefix(UTF8_BOM)\"}"
       }
     },
@@ -89,7 +89,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 4 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 4 (score=+0.00)",
         "diff_snippet": "JSON_EDIT::{\"path\": \"src/iniconfig/_parse.py\", \"old\": \"section = None\", \"new\": \"section = None  # current active section\"}"
       }
     },
@@ -107,7 +107,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 5 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 5 (score=+0.00)",
         "diff_snippet": "ls"
       }
     },
@@ -125,7 +125,7 @@
         "rebase_status": "CLEAN_REBASE",
         "dependency_break": false,
         "break_reason": "Real pytest-dev/iniconfig pytest verification",
-        "tree_path": "Bisection(replays=7) -> Step 6 (score=+0.00)",
+        "tree_path": "Bisection(replays=6) -> Step 6 (score=+0.00)",
         "diff_snippet": "echo done"
       }
     }

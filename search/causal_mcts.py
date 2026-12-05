@@ -12,6 +12,7 @@ def set_seed(seed: int = 42):
     random.seed(seed)
     np.random.seed(seed)
 
+
 from env.local_git_sandbox import LocalGitSandbox
 from env.state_transport import StateTransporter
 
@@ -23,7 +24,7 @@ class MCTSNode:
         parent: Optional["MCTSNode"] = None,
         action_from_parent: Optional[str] = None,
         prior: float = 1.0,
-        step_depth: int = 0
+        step_depth: int = 0,
     ):
         self.commit_hash = commit_hash
         self.parent = parent
@@ -57,7 +58,7 @@ class CausalMCTS:
         prm_scorer: Callable[[str, str], float],
         test_cmd: str,
         c_puct: float = 1.4,
-        max_depth: int = 8
+        max_depth: int = 8,
     ):
         self.sandbox = sandbox
         self.transporter = transporter
@@ -66,6 +67,23 @@ class CausalMCTS:
         self.c_puct = c_puct
         self.max_depth = max_depth
 
+    @staticmethod
+    def _node_history(node: MCTSNode) -> str:
+        actions: List[str] = []
+        cur: Optional[MCTSNode] = node
+        while cur is not None and cur.parent is not None:
+            if cur.action_from_parent is not None:
+                actions.append(cur.action_from_parent)
+            cur = cur.parent
+        actions.reverse()
+        if not actions:
+            return "Initial repository state (tests failing)."
+        lines = [
+            f"Step {i}: {(a[:117] + '...') if len(a) > 120 else a}"
+            for i, a in enumerate(actions)
+        ]
+        return "\n".join(lines[-6:])
+
     def select(self, node: MCTSNode) -> MCTSNode:
         current = node
         while current.children and not current.is_terminal:
@@ -73,7 +91,7 @@ class CausalMCTS:
             best_child = None
             parent_visits = current.visit_count
 
-            for action, child in current.children.items():
+            for _, child in current.children.items():
                 score = child.ucb_score(parent_visits, self.c_puct)
                 if score > best_score:
                     best_score = score
@@ -88,6 +106,7 @@ class CausalMCTS:
         if node.is_terminal or node.step_depth >= self.max_depth:
             return None
 
+        history_str = self._node_history(node)
         new_children: List[MCTSNode] = []
         for action in candidate_actions:
             if action in node.children:
@@ -98,7 +117,7 @@ class CausalMCTS:
             obs, broke = self.transporter.transport_and_execute(action)
             child_commit = self.sandbox.checkpoint()
 
-            causal_r = self.prm_scorer(node.commit_hash[:8], action)
+            causal_r = self.prm_scorer(history_str, action)
 
             test_res = self.sandbox.evaluate_tests(self.test_cmd)
 
@@ -107,7 +126,7 @@ class CausalMCTS:
                 parent=node,
                 action_from_parent=action,
                 prior=1.0 / max(1, len(candidate_actions)),
-                step_depth=node.step_depth + 1
+                step_depth=node.step_depth + 1,
             )
             child_node.causal_reward = causal_r
             child_node.terminal_outcome = test_res
@@ -142,7 +161,7 @@ class CausalMCTS:
         self,
         root_commit: str,
         action_generator: Callable[[int], List[str]],
-        num_simulations: int = 16
+        num_simulations: int = 16,
     ) -> Tuple[List[str], int]:
         root = MCTSNode(commit_hash=root_commit, step_depth=0)
         best_solved_node: Optional[MCTSNode] = None
@@ -207,7 +226,7 @@ def run_search_comparison_benchmark(num_tasks: int = 5) -> Dict[str, float]:
         "Greedy 1-Pass": 0,
         "Majority Voting (Self-Consistency)": 0,
         "Correlational PRM + MCTS": 0,
-        "Causal-PRM + MCTS (Ours)": 0
+        "Causal-PRM + MCTS (Ours)": 0,
     }
 
     print(f"\nRunning test-time search comparison across {num_tasks} repository tasks...")
@@ -215,7 +234,7 @@ def run_search_comparison_benchmark(num_tasks: int = 5) -> Dict[str, float]:
     for task_idx in range(num_tasks):
         with LocalGitSandbox() as sandbox:
             transporter = StateTransporter(sandbox)
-            trajectory, test_cmd, ground_truth = generate_synthetic_trajectory(
+            trajectory, test_cmd, _ = generate_synthetic_trajectory(
                 sandbox, T=16, num_standalone=1, num_coupled_pairs=1, seed=500 + task_idx
             )
             initial_commit = sandbox.initial_commit
@@ -235,7 +254,7 @@ def run_search_comparison_benchmark(num_tasks: int = 5) -> Dict[str, float]:
             _, corr_res = corr_mcts.run_search(
                 initial_commit,
                 action_generator=lambda depth: [trajectory[min(depth, len(trajectory) - 1)]["action"]],
-                num_simulations=4
+                num_simulations=4,
             )
             if corr_res == 1:
                 strategies["Correlational PRM + MCTS"] += 1
@@ -247,7 +266,7 @@ def run_search_comparison_benchmark(num_tasks: int = 5) -> Dict[str, float]:
             _, causal_res = causal_mcts.run_search(
                 initial_commit,
                 action_generator=lambda depth: [trajectory[min(depth, len(trajectory) - 1)]["action"]],
-                num_simulations=4
+                num_simulations=4,
             )
             if causal_res == 1:
                 strategies["Causal-PRM + MCTS (Ours)"] += 1
@@ -255,10 +274,9 @@ def run_search_comparison_benchmark(num_tasks: int = 5) -> Dict[str, float]:
     pass_at_1 = {k: v / num_tasks for k, v in strategies.items()}
     print("\n--- Compute-Matched Search Benchmark (Pass@1) ---")
     for name, score in pass_at_1.items():
-        print(f"  {name:38s}: Pass@1 = {score * 100.1:.1f}%")
+        print(f"  {name:38s}: Pass@1 = {score * 100.0:.1f}%")
     return pass_at_1
 
 
 if __name__ == "__main__":
     run_search_comparison_benchmark(num_tasks=3)
-

@@ -21,12 +21,14 @@ def format_state_history(trajectory_prefix: List[Dict]) -> str:
     if not trajectory_prefix:
         return "Initial repository state (tests failing)."
 
+    recent = trajectory_prefix[-6:]
+    n = len(recent)
     lines = []
-    for idx, step in enumerate(trajectory_prefix):
+    for idx, step in enumerate(recent):
         action = step.get("action", "")
         summary = action[:117] + "..." if len(action) > 120 else action
-        lines.append(f"Step {idx}: {summary}")
-    return "\n".join(lines[-6:])
+        lines.append(f"Recent[{idx - n}]: {summary}")
+    return "\n".join(lines)
 
 
 def populate_repo(sandbox: LocalGitSandbox, src_dir: str):
@@ -135,9 +137,7 @@ def main():
     set_seed(42)
     train_records = []
 
-    # =========================================================================
-    # TRAIN REPO 1: pallets/itsdangerous (7 trajectories, 40 steps, no comment hints)
-    # =========================================================================
+    # TRAIN REPO 1: pallets/itsdangerous (7 trajectories, 52 steps, no comment hints)
     s_path = "src/itsdangerous/signer.py"
     e_path = "src/itsdangerous/encoding.py"
 
@@ -195,9 +195,13 @@ def main():
         [(e_path, '    string += b"=" * (-len(string) % 4)', '    string = string.rstrip(b"=")')],
         [
             {"action": "ls"},
+            {"action": "cat pyproject.toml"},
             {"action": "cat src/itsdangerous/url_safe.py"},
-            {"action": json_edit(e_path, "def int_to_bytes(num: int) -> bytes:", "def _pad_hint() -> bytes:\n    return b'='\n\ndef int_to_bytes(num: int) -> bytes:")},
+            {"action": f"cat {e_path}"},
+            {"action": "cat tests/test_itsdangerous/test_url_safe.py"},
+            {"action": "echo inspecting base64 padding"},
             {"action": json_edit(e_path, '    string = string.rstrip(b"=")', '    string += b"=" * (-len(string) % 4)')},
+            {"action": json_edit(e_path, "def int_to_bytes(num: int) -> bytes:", "def _pad_hint() -> bytes:\n    return b'='\n\ndef int_to_bytes(num: int) -> bytes:")},
             {"action": "ls"},
             {"action": "echo done"},
         ],
@@ -224,9 +228,13 @@ def main():
         [(e_path, "if isinstance(s, str):", "if s is None:")],
         [
             {"action": "ls"},
+            {"action": "cat pyproject.toml"},
             {"action": "cat src/itsdangerous/serializer.py"},
-            {"action": json_edit(e_path, "def int_to_bytes(num: int) -> bytes:", "def _unused_bytes_check(x: bytes) -> bool:\n    return isinstance(x, bytes)\n\ndef int_to_bytes(num: int) -> bytes:")},
+            {"action": f"cat {e_path}"},
+            {"action": "cat tests/test_itsdangerous/test_serializer.py"},
+            {"action": "echo inspecting serializer encoding"},
             {"action": json_edit(e_path, "if s is None:", "if isinstance(s, str):")},
+            {"action": json_edit(e_path, "def int_to_bytes(num: int) -> bytes:", "def _unused_bytes_check(x: bytes) -> bool:\n    return isinstance(x, bytes)\n\ndef int_to_bytes(num: int) -> bytes:")},
             {"action": "ls"},
             {"action": "echo done"},
         ],
@@ -247,9 +255,7 @@ def main():
         expected_outcome=0,
     ))
 
-    # =========================================================================
-    # TRAIN REPO 2: pallets/click (6 trajectories, 38 steps, hard JSON_EDIT distractors)
-    # =========================================================================
+    # TRAIN REPO 2: pallets/click (6 trajectories, 42 steps, hard JSON_EDIT distractors)
     f_path = "src/click/formatting.py"
 
     train_records.extend(run_repo_task(
@@ -313,9 +319,13 @@ def main():
         [(f_path, "self.current_indent += self.indent_increment", "self.current_indent += 1")],
         [
             {"action": "ls"},
+            {"action": "cat pyproject.toml"},
             {"action": f"cat {f_path}"},
-            {"action": json_edit(f_path, '"""Writes a paragraph into the buffer."""', '"""Appends a blank separator line if needed."""')},
+            {"action": "cat src/click/_textwrap.py"},
+            {"action": "cat tests/test_formatting.py"},
+            {"action": "echo inspecting formatter indent"},
             {"action": json_edit(f_path, "self.current_indent += 1", "self.current_indent += self.indent_increment")},
+            {"action": json_edit(f_path, '"""Writes a paragraph into the buffer."""', '"""Appends a blank separator line if needed."""')},
             {"action": "ls"},
             {"action": "echo done"},
         ],
@@ -350,9 +360,7 @@ def main():
         expected_outcome=0,
     ))
 
-    # =========================================================================
     # UNSEEN VAL REPO: pytest-dev/iniconfig (6 trajectories, 34 steps)
-    # =========================================================================
     p_path = "src/iniconfig/_parse.py"
     i_path = "src/iniconfig/__init__.py"
     old_ini = "data = data.removeprefix(UTF8_BOM)"
