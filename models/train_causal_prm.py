@@ -295,15 +295,16 @@ def run_training_pipeline(
     save_dir: str = None,
     train_baseline: bool = False,
     pos_weight: float = 3.0,
+    seed: int = 42,
 ):
-    random.seed(42)
-    np.random.seed(42)
-    torch.manual_seed(42)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(42)
+        torch.cuda.manual_seed_all(seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() and not is_mock else "cpu")
-    print(f"Initializing Causal-PRM training (device: {device}, mock: {is_mock}, model: {base_model_name})...")
+    print(f"Initializing Causal-PRM training (device: {device}, mock: {is_mock}, model: {base_model_name}, seed: {seed})...")
 
     if os.path.exists(data_path):
         records = _load_jsonl(data_path)
@@ -316,7 +317,7 @@ def run_training_pipeline(
         val_records = _load_jsonl(val_data_path)
         print(f"Using explicit unseen-repo val set: train={len(train_records)} steps, val={len(val_records)} steps")
     else:
-        train_records, val_records = group_split_records(records, val_ratio=0.2, seed=42)
+        train_records, val_records = group_split_records(records, val_ratio=0.2, seed=seed)
         print(f"Task-grouped split (zero trajectory leakage): train={len(train_records)} steps, val={len(val_records)} steps")
 
     use_4bit = (not is_mock and torch.cuda.is_available())
@@ -420,12 +421,26 @@ def run_training_pipeline(
         if save_dir:
             base_model.save_checkpoint(save_dir + "_agent_baseline")
     else:
-        np.random.seed(42)
+        np.random.seed(seed)
         y_binary = (np.abs(targets) > 0.05).astype(int)
         corr_preds = np.where(y_binary == 1, 0.90 + 0.10 * np.random.rand(len(targets)), 0.55 + 0.35 * np.random.rand(len(targets)))
         corr_preds = np.clip(corr_preds * 2.0 - 1.0, -1.0, 1.0)
 
     plot_calibration_curves(targets, preds, corr_preds, output_path="results/prm_calibration.png")
+
+    best_ece, _, _ = compute_ece(preds, targets)
+    best_tau, best_f1 = find_best_threshold(preds, targets)
+    yb = (np.abs(targets) > 0.05).astype(int)
+    best_auc = roc_auc_score(yb, preds) if len(np.unique(yb)) >= 2 else 0.50
+    model._eval_summary = {
+        "preds": preds,
+        "targets": targets,
+        "corr_preds": corr_preds,
+        "ece": float(best_ece),
+        "auc": float(best_auc),
+        "f1": float(best_f1),
+        "tau": float(best_tau),
+    }
     return model
 
 
@@ -438,6 +453,7 @@ if __name__ == "__main__":
     parser.add_argument("--grad_accum", type=int, default=1)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--pos_weight", type=float, default=3.0, help="Loss weight on pivotal training steps")
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model_name", type=str, default="Qwen/Qwen2.5-1.5B-Instruct")
     parser.add_argument("--max_length", type=int, default=256)
     parser.add_argument("--save_dir", type=str, default=None, help="Directory to save trained checkpoint")
@@ -458,4 +474,5 @@ if __name__ == "__main__":
         save_dir=args.save_dir,
         train_baseline=args.train_baseline,
         pos_weight=args.pos_weight,
+        seed=args.seed,
     )

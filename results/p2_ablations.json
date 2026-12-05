@@ -1,0 +1,50 @@
+{
+  "ablation_a_transport": {
+    "line_only": {
+      "moved_ast_rebase_ok": 1,
+      "static_crossfile_break_caught": 0
+    },
+    "ast_and_dag": {
+      "moved_ast_rebase_ok": 1,
+      "static_crossfile_break_caught": 1
+    }
+  },
+  "ablation_b_reward_mode": {
+    "binary": {
+      "partial_fix_credit": 0.0,
+      "total_credit": 0.0
+    },
+    "graded": {
+      "partial_fix_credit": 0.6667,
+      "total_credit": 0.6667
+    }
+  },
+  "ablation_c_epistatic_credit": {
+    "icse_only": {
+      "credit_sum": 3.0,
+      "sum_error": 2.0
+    },
+    "coalition_shapley_k3": {
+      "credit_sum": 1.0,
+      "sum_error": 0.0,
+      "node_credits": [
+        0.333,
+        0.333,
+        0.333
+      ]
+    }
+  },
+  "ablation_d_parallel_worktree": {
+    "workers_1": {
+      "wall_seconds": 39.13,
+      "replays": 18,
+      "pivotal_found": 2
+    },
+    "workers_2": {
+      "wall_seconds": 30.75,
+      "replays": 18,
+      "pivotal_found": 2
+    },
+    "speedup_x": 1.27
+  }
+}

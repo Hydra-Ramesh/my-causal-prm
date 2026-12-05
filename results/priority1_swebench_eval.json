@@ -1,0 +1,64 @@
+{
+  "num_tasks": 3,
+  "num_rollouts_per_task": 6,
+  "greedy_pass_at_1": 0.0,
+  "agent_prm_bon_pass_at_1": 0.0,
+  "causal_prm_bon_pass_at_1": 0.0,
+  "avg_steps": {
+    "greedy": 6.0,
+    "agent_prm_bon": 6.0,
+    "causal_prm_bon": 6.0
+  },
+  "avg_loc_churn": {
+    "greedy": 0.33,
+    "agent_prm_bon": 4.33,
+    "causal_prm_bon": 5.67
+  },
+  "per_task": [
+    {
+      "instance_id": "pallets__itsdangerous-signer-keyorder",
+      "greedy_pass": 0,
+      "agent_bon_pass": 0,
+      "causal_bon_pass": 0,
+      "audit_replays": 2,
+      "audit_causal_scores": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "instance_id": "pallets__click-usage-rstrip",
+      "greedy_pass": 0,
+      "agent_bon_pass": 0,
+      "causal_bon_pass": 0,
+      "audit_replays": 2,
+      "audit_causal_scores": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "instance_id": "pytest-dev__iniconfig-utf8-bom",
+      "greedy_pass": 0,
+      "agent_bon_pass": 0,
+      "causal_bon_pass": 0,
+      "audit_replays": 2,
+      "audit_causal_scores": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ]
+}
